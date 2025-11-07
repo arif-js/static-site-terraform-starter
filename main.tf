@@ -12,6 +12,15 @@ provider "aws" {
   region = var.region
 }
 
+terraform {
+  backend "s3" {
+    bucket         = "arif-js-terraform-state"
+    key            = "static-website/terraform.tfstate"
+    region         = "ap-south-1"
+    encrypt        = true
+  }
+}
+
 # 1️⃣ S3 Bucket for website
 resource "aws_s3_bucket" "website_bucket" {
   bucket = var.bucket_name
