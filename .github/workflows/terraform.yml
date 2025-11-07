@@ -91,19 +91,19 @@ jobs:
             exit 0
           fi
           payload=$(python - <<'EOF'
-import json
-import os
+          import json
+          import os
 
-payload = {
-    "text": ":white_check_mark: Terraform deployment succeeded for `${{ github.repository }}` on branch `${{ github.ref_name }}`. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View run>"
-}
+          payload = {
+              "text": ":white_check_mark: Terraform deployment succeeded for `${{ github.repository }}` on branch `${{ github.ref_name }}`. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View run>"
+          }
 
-channel = os.getenv("SLACK_CHANNEL")
-if channel:
-    payload["channel"] = channel
+          channel = os.getenv("SLACK_CHANNEL")
+          if channel:
+              payload["channel"] = channel
 
-print(json.dumps(payload))
-EOF
+          print(json.dumps(payload))
+          EOF
           )
           curl -X POST -H 'Content-type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
 
@@ -118,18 +118,18 @@ EOF
             exit 0
           fi
           payload=$(python - <<'EOF'
-import json
-import os
+          import json
+          import os
 
-payload = {
-    "text": ":x: Terraform deployment *failed* for `${{ github.repository }}` on branch `${{ github.ref_name }}`. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Inspect the failing run>."
-}
+          payload = {
+              "text": ":x: Terraform deployment *failed* for `${{ github.repository }}` on branch `${{ github.ref_name }}`. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Inspect the failing run>."
+          }
 
-channel = os.getenv("SLACK_CHANNEL")
-if channel:
-    payload["channel"] = channel
+          channel = os.getenv("SLACK_CHANNEL")
+          if channel:
+              payload["channel"] = channel
 
-print(json.dumps(payload))
-EOF
-          )
+          print(json.dumps(payload))
+          EOF
+                    )
           curl -X POST -H 'Content-type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
