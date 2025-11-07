@@ -5,7 +5,6 @@ terraform {
       version = "~> 5.0"
     }
   }
-
   required_version = ">= 1.3.0"
 }
 
@@ -13,7 +12,7 @@ provider "aws" {
   region = var.region
 }
 
-# 1️⃣ Create S3 bucket
+# 1️⃣ S3 Bucket for website
 resource "aws_s3_bucket" "website_bucket" {
   bucket = var.bucket_name
 
@@ -23,7 +22,7 @@ resource "aws_s3_bucket" "website_bucket" {
   }
 }
 
-# 2️⃣ Configure S3 for static website hosting (new resource)
+# 2️⃣ Enable static website hosting
 resource "aws_s3_bucket_website_configuration" "website_config" {
   bucket = aws_s3_bucket.website_bucket.id
 
@@ -36,13 +35,15 @@ resource "aws_s3_bucket_website_configuration" "website_config" {
   }
 }
 
+# 3️⃣ Allow public policies at the account level
 resource "aws_s3_account_public_access_block" "allow_public_policy" {
   block_public_acls       = false
-  block_public_policy     = false
   ignore_public_acls      = false
+  block_public_policy     = false
   restrict_public_buckets = false
 }
 
+# 4️⃣ Allow public access on this bucket
 resource "aws_s3_bucket_public_access_block" "public_access" {
   bucket                  = aws_s3_bucket.website_bucket.id
   block_public_acls       = false
@@ -51,21 +52,30 @@ resource "aws_s3_bucket_public_access_block" "public_access" {
   restrict_public_buckets = false
 }
 
+# 5️⃣ Public read policy for website files
 resource "aws_s3_bucket_policy" "public_policy" {
   bucket = aws_s3_bucket.website_bucket.id
+
+  depends_on = [
+    aws_s3_bucket_public_access_block.public_access,
+    aws_s3_account_public_access_block.allow_public_policy
+  ]
+
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid       = "PublicReadGetObject"
-      Effect    = "Allow"
-      Principal = "*"
-      Action    = ["s3:GetObject"]
-      Resource  = "${aws_s3_bucket.website_bucket.arn}/*"
-    }]
+    Statement = [
+      {
+        Sid       = "PublicReadGetObject"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = ["s3:GetObject"]
+        Resource  = "${aws_s3_bucket.website_bucket.arn}/*"
+      }
+    ]
   })
 }
 
-# 5️⃣ Upload files
+# 6️⃣ Upload website files
 resource "aws_s3_object" "index" {
   bucket       = aws_s3_bucket.website_bucket.id
   key          = "index.html"
@@ -80,11 +90,12 @@ resource "aws_s3_object" "error" {
   content_type = "text/html"
 }
 
-# 6️⃣ CloudFront Distribution
+# 7️⃣ CloudFront Distribution (CDN)
 resource "aws_cloudfront_distribution" "cdn" {
   origin {
     domain_name = aws_s3_bucket_website_configuration.website_config.website_endpoint
     origin_id   = "S3-${aws_s3_bucket.website_bucket.id}"
+
     custom_origin_config {
       http_port              = 80
       https_port             = 443
@@ -100,7 +111,6 @@ resource "aws_cloudfront_distribution" "cdn" {
     allowed_methods  = ["GET", "HEAD"]
     cached_methods   = ["GET", "HEAD"]
     target_origin_id = "S3-${aws_s3_bucket.website_bucket.id}"
-
     viewer_protocol_policy = "redirect-to-https"
 
     forwarded_values {
@@ -125,3 +135,4 @@ resource "aws_cloudfront_distribution" "cdn" {
     Name = "CloudFrontStaticSite"
   }
 }
+
