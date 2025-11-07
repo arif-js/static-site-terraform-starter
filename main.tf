@@ -1,24 +1,23 @@
 terraform {
+  required_version = ">= 1.3.0"
+
   required_providers {
     aws = {
       source  = "hashicorp/aws"
       version = "~> 5.0"
     }
   }
-  required_version = ">= 1.3.0"
-}
 
-provider "aws" {
-  region = var.region
-}
-
-terraform {
   backend "s3" {
     bucket         = "arif-js-terraform-state"
     key            = "static-website/terraform.tfstate"
     region         = "ap-south-1"
     encrypt        = true
   }
+}
+
+provider "aws" {
+  region = var.region
 }
 
 # 1️⃣ S3 Bucket for website
