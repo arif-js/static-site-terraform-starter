@@ -1,6 +1,4 @@
 terraform {
-  required_version = ">= 1.3.0"
-
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -14,6 +12,7 @@ terraform {
     region         = "ap-south-1"
     encrypt        = true
   }
+  required_version = ">= 1.3.0"
 }
 
 provider "aws" {
