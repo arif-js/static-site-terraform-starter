@@ -1,7 +1,11 @@
 # === Terraform core files ===
 *.tfstate
 *.tfstate.*
+*.tfstate.backup
+terraform.tfstate
+terraform.tfstate.backup
 *.tfplan
+*.tfplan.*
 crash.log
 override.tf
 override.tf.json
@@ -13,21 +17,32 @@ override.tf.json
 .terraformrc
 terraform.rc
 
-# === Sensitive files ===
+# === Backup and sensitive files ===
+*.backup
+*backup*
+*.bak
+*.tmp
+*.zip
+*.gz
+*.tar
+*.tar.gz
+
+# === Environment and credentials ===
+.env
+.env.*
+.envrc
+aws_credentials
+credentials
+config
 *.pem
 *.key
 *.p12
 *.csr
 *.crt
-*.zip
-*.gz
-
-# === Environment and credentials ===
-.env
-.env.*
-aws_credentials
-credentials
-config
+secrets.tf
+secrets.tfvars
+terraform.tfvars
+*.auto.tfvars
 
 # === User data and scripts (if generated dynamically) ===
 user_data_output.sh

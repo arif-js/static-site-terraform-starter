@@ -1,0 +1,50 @@
+# Terraform Variables Configuration Example
+# Copy this file to terraform.tfvars and customize the values
+# DO NOT commit terraform.tfvars to version control (it's in .gitignore)
+
+# AWS Configuration
+region = "us-east-1"  # Change to your preferred AWS region
+
+# S3 Bucket Configuration
+bucket_name = "my-company-static-website-prod"  # MUST be globally unique
+
+# Project Configuration
+project_name = "my-portfolio"          # Used for resource naming and tagging
+environment  = "prod"                  # Environment: dev, staging, prod
+
+# Website Configuration
+enable_cloudfront = true               # Enable CloudFront CDN (recommended for production)
+index_document    = "index.html"       # Main page file
+error_document    = "error.html"       # Error page file
+
+# Resource Tagging (optional)
+common_tags = {
+  Owner       = "My Company"
+  Project     = "Static Website"
+  Environment = "Production"
+  ManagedBy   = "Terraform"
+  CostCenter  = "Marketing"
+}
+
+# Examples for different environments:
+
+# Development Environment Example:
+# region = "us-east-1"
+# bucket_name = "dev-mycompany-website-12345"
+# project_name = "dev-website"
+# environment = "dev"
+# enable_cloudfront = false  # Save costs in dev
+
+# Staging Environment Example:
+# region = "us-east-1"
+# bucket_name = "staging-mycompany-website-67890"
+# project_name = "staging-website"
+# environment = "staging"
+# enable_cloudfront = true
+
+# Production Environment Example:
+# region = "us-east-1"
+# bucket_name = "prod-mycompany-website-production"
+# project_name = "company-website"
+# environment = "prod"
+# enable_cloudfront = true

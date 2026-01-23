@@ -1,135 +1,312 @@
-name: Terraform CI/CD
+name: "Terraform Static Website CI/CD"
 
 on:
   push:
     branches:
       - main
+      - develop
+    paths:
+      - "**.tf"
+      - "**.html"
+      - ".github/workflows/terraform.yml"
   pull_request:
     branches:
       - main
+    paths:
+      - "**.tf"
+      - "**.html"
+      - ".github/workflows/terraform.yml"
+
+env:
+  TF_VERSION: "1.9.5"
+  TF_IN_AUTOMATION: true
+  TF_INPUT: false
 
 jobs:
-  terraform:
-    name: "Terraform Plan & Apply"
+  validate:
+    name: "Terraform Validate"
     runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive -diff
+
+      - name: Terraform Init (validation only)
+        run: |
+          terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Run tfsec security scan
+        uses: aquasecurity/tfsec-action@v1.0.3
+        with:
+          soft_fail: true
+
+  plan:
+    name: "Terraform Plan"
+    runs-on: ubuntu-latest
+    needs: validate
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')
+
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Terraform Init
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=${{ vars.TF_STATE_KEY || 'static-website/terraform.tfstate' }}" \
+            -backend-config="region=${{ vars.AWS_REGION || 'us-east-1' }}" \
+            -backend-config="encrypt=true"
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          terraform plan -detailed-exitcode -out=tfplan \
+            -var="bucket_name=${{ vars.BUCKET_NAME || 'my-static-website-bucket-change-me' }}" \
+            -var="region=${{ vars.AWS_REGION || 'us-east-1' }}" \
+            -var="environment=${{ vars.ENVIRONMENT || 'dev' }}" \
+            -var="project_name=${{ vars.PROJECT_NAME || 'static-website' }}"
+        continue-on-error: true
+
+      - name: Comment PR with Plan
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        env:
+          PLAN: "${{ steps.plan.outputs.stdout }}"
+        with:
+          script: |
+            const output = `#### Terraform Plan 📖 \`${{ steps.plan.outcome }}\`
+
+            <details><summary>Show Plan</summary>
+
+            \`\`\`terraform
+            ${process.env.PLAN}
+            \`\`\`
+
+            </details>
+
+            *Pushed by: @${{ github.actor }}, Action: \`${{ github.event_name }}\`*`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            })
+
+      - name: Upload Plan Artifact
+        if: steps.plan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan
+          path: tfplan
+          retention-days: 5
+
+  deploy:
+    name: "Terraform Deploy"
+    runs-on: ubuntu-latest
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment:
+      name: production
+      url: ${{ steps.outputs.outputs.website_url }}
 
     permissions:
       contents: read
       id-token: write
 
     steps:
-      - name: Checkout repo
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.9.5
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
 
       - name: Notify Slack - Deployment Started
+        if: vars.SLACK_WEBHOOK_URL
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           SLACK_CHANNEL: ${{ vars.SLACK_CHANNEL }}
         run: |
-          if [ -z "$SLACK_WEBHOOK_URL" ]; then
-            echo "SLACK_WEBHOOK_URL not set; skipping Slack notification."
-            exit 0
-          fi
-          payload=$(python - <<'EOF'
-          import json
-          import os
-
-          payload = {
-              "text": ":rocket: Terraform deployment started for `${{ github.repository }}` on branch `${{ github.ref_name }}` (triggered by `${{ github.actor }}`)."
+          payload=$(cat <<EOF
+          {
+            "text": ":rocket: Terraform deployment started",
+            "blocks": [
+              {
+                "type": "section",
+                "text": {
+                  "type": "mrkdwn",
+                  "text": ":rocket: *Terraform Deployment Started*\n*Repository:* \`${{ github.repository }}\`\n*Branch:* \`${{ github.ref_name }}\`\n*Triggered by:* @${{ github.actor }}\n*Commit:* <${{ github.event.head_commit.url }}|\`${{ github.sha }}\`>"
+                }
+              }
+            ]
           }
-
-          channel = os.getenv("SLACK_CHANNEL")
-          if channel:
-              payload["channel"] = channel
-
-          print(json.dumps(payload))
           EOF
-                    )
+          )
+
+          if [ -n "$SLACK_CHANNEL" ]; then
+            echo "$payload" | jq --arg channel "$SLACK_CHANNEL" '.channel = $channel'
+          fi
+
           curl -X POST -H 'Content-type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
 
       - name: Terraform Init
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ap-south-1
-        run: terraform init
-
-      - name: Terraform Format
-        run: terraform fmt -check
-
-      - name: Terraform Validate
-        run: terraform validate
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=${{ vars.TF_STATE_KEY || 'static-website/terraform.tfstate' }}" \
+            -backend-config="region=${{ vars.AWS_REGION || 'us-east-1' }}" \
+            -backend-config="encrypt=true"
 
       - name: Terraform Plan
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ap-south-1
-        run: terraform plan -out=tfplan
+        id: plan
+        run: |
+          terraform plan -detailed-exitcode -out=tfplan \
+            -var="bucket_name=${{ vars.BUCKET_NAME || 'my-static-website-bucket-change-me' }}" \
+            -var="region=${{ vars.AWS_REGION || 'us-east-1' }}" \
+            -var="environment=${{ vars.ENVIRONMENT || 'prod' }}" \
+            -var="project_name=${{ vars.PROJECT_NAME || 'static-website' }}"
 
-      - name: Terraform Apply (Auto)
-        if: github.ref == 'refs/heads/main'
+      - name: Terraform Apply
+        id: apply
         run: terraform apply -auto-approve tfplan
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.AWS_REGION }}
+
+      - name: Terraform Outputs
+        id: outputs
+        run: |
+          echo "website_url=$(terraform output -raw website_url)" >> $GITHUB_OUTPUT
+          echo "bucket_name=$(terraform output -raw bucket_name_used)" >> $GITHUB_OUTPUT
+          echo "deployment_region=$(terraform output -raw deployment_region)" >> $GITHUB_OUTPUT
 
       - name: Notify Slack - Deployment Successful
-        if: success()
+        if: success() && vars.SLACK_WEBHOOK_URL
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           SLACK_CHANNEL: ${{ vars.SLACK_CHANNEL }}
         run: |
-          if [ -z "$SLACK_WEBHOOK_URL" ]; then
-            echo "SLACK_WEBHOOK_URL not set; skipping Slack notification."
-            exit 0
-          fi
-          payload=$(python - <<'EOF'
-          import json
-          import os
-
-          payload = {
-              "text": ":white_check_mark: Terraform deployment succeeded for `${{ github.repository }}` on branch `${{ github.ref_name }}`. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View run>"
+          payload=$(cat <<EOF
+          {
+            "text": ":white_check_mark: Terraform deployment succeeded",
+            "blocks": [
+              {
+                "type": "section",
+                "text": {
+                  "type": "mrkdwn",
+                  "text": ":white_check_mark: *Deployment Successful!*\n*Repository:* \`${{ github.repository }}\`\n*Branch:* \`${{ github.ref_name }}\`\n*Website URL:* <${{ steps.outputs.outputs.website_url }}|${{ steps.outputs.outputs.website_url }}>\n*Bucket:* \`${{ steps.outputs.outputs.bucket_name }}\`\n*Region:* \`${{ steps.outputs.outputs.deployment_region }}\`"
+                },
+                "accessory": {
+                  "type": "button",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "View Website"
+                  },
+                  "url": "${{ steps.outputs.outputs.website_url }}"
+                }
+              },
+              {
+                "type": "context",
+                "elements": [
+                  {
+                    "type": "mrkdwn",
+                    "text": "<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View deployment details>"
+                  }
+                ]
+              }
+            ]
           }
-
-          channel = os.getenv("SLACK_CHANNEL")
-          if channel:
-              payload["channel"] = channel
-
-          print(json.dumps(payload))
           EOF
           )
+
+          if [ -n "$SLACK_CHANNEL" ]; then
+            echo "$payload" | jq --arg channel "$SLACK_CHANNEL" '.channel = $channel'
+          fi
+
           curl -X POST -H 'Content-type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
 
       - name: Notify Slack - Deployment Failed
-        if: failure()
+        if: failure() && vars.SLACK_WEBHOOK_URL
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           SLACK_CHANNEL: ${{ vars.SLACK_CHANNEL }}
         run: |
-          if [ -z "$SLACK_WEBHOOK_URL" ]; then
-            echo "SLACK_WEBHOOK_URL not set; skipping Slack notification."
-            exit 0
-          fi
-          payload=$(python - <<'EOF'
-          import json
-          import os
-
-          payload = {
-              "text": ":x: Terraform deployment *failed* for `${{ github.repository }}` on branch `${{ github.ref_name }}`. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Inspect the failing run>."
+          payload=$(cat <<EOF
+          {
+            "text": ":x: Terraform deployment failed",
+            "blocks": [
+              {
+                "type": "section",
+                "text": {
+                  "type": "mrkdwn",
+                  "text": ":x: *Deployment Failed*\n*Repository:* \`${{ github.repository }}\`\n*Branch:* \`${{ github.ref_name }}\`\n*Triggered by:* @${{ github.actor }}\n*Commit:* <${{ github.event.head_commit.url }}|\`${{ github.sha }}\`>"
+                },
+                "accessory": {
+                  "type": "button",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "View Logs"
+                  },
+                  "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+                }
+              }
+            ]
           }
-
-          channel = os.getenv("SLACK_CHANNEL")
-          if channel:
-              payload["channel"] = channel
-
-          print(json.dumps(payload))
           EOF
-                    )
+          )
+
+          if [ -n "$SLACK_CHANNEL" ]; then
+            echo "$payload" | jq --arg channel "$SLACK_CHANNEL" '.channel = $channel'
+          fi
+
           curl -X POST -H 'Content-type: application/json' --data "$payload" "$SLACK_WEBHOOK_URL"
+
+  cleanup:
+    name: "Cleanup Artifacts"
+    runs-on: ubuntu-latest
+    needs: [plan, deploy]
+    if: always()
+
+    steps:
+      - name: Delete Plan Artifacts
+        uses: geekyeggo/delete-artifact@v5
+        with:
+          name: terraform-plan
+          failOnError: false
